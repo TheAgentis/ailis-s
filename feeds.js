@@ -18,15 +18,16 @@ const AilisFeeds = (() => {
   async function refresh() {
     const rows = list();
     const result = await Promise.all(rows.map(async row => { try { return await read(row.url); } catch (error) { return { ...row, error: error.message }; } }));
-    localStorage.setItem(key, JSON.stringify(result));
+    const fresh=new Map(result.map(row=>[row.url,row]));
+    localStorage.setItem(key, JSON.stringify(list().map(row=>fresh.get(row.url)||row)));
   }
   function render(el) {
     el.replaceChildren();
     const form = document.createElement('form'), input = document.createElement('input'), add = document.createElement('button');
     input.type='url';input.required=true;input.placeholder='https://your-comic.thecomicseries.com/rss';input.className='txt';input.setAttribute('aria-label','ComicFury RSS URL');
     add.className='btn';add.textContent='Follow feed';form.append(input,add);el.appendChild(form);
-    form.onsubmit=async event=>{event.preventDefault();add.disabled=true;try{const feed=await read(input.value);localStorage.setItem(key,JSON.stringify([...list().filter(x=>x.url!==feed.url),feed]));render(el);}catch(error){toast(error.message,'err');}finally{add.disabled=false;}};
-    const refreshButton=document.createElement('button');refreshButton.className='btn';refreshButton.textContent='Refresh feeds';refreshButton.onclick=async()=>{refreshButton.disabled=true;await refresh();render(el);};el.appendChild(refreshButton);
+    form.onsubmit=async event=>{event.preventDefault();add.disabled=true;try{const feed=await read(input.value);localStorage.setItem(key,JSON.stringify([...list().filter(x=>x.url!==feed.url),feed]));if(el.contains(form))render(el);}catch(error){toast(error.message,'err');}finally{add.disabled=false;}};
+    const refreshButton=document.createElement('button');refreshButton.className='btn';refreshButton.textContent='Refresh feeds';refreshButton.onclick=async()=>{refreshButton.disabled=true;try{await refresh();if(el.contains(form))render(el);}catch(error){toast(error.message,'err');}finally{refreshButton.disabled=false;}};el.appendChild(refreshButton);
     for(const row of list()){
       const section=document.createElement('section'),heading=document.createElement('h3'),status=document.createElement('p'),remove=document.createElement('button');
       heading.textContent=row.title;status.textContent=row.error?'Refresh failed: '+row.error:'Checked '+new Date(row.checked).toLocaleString();
