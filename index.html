@@ -851,7 +851,7 @@ body.reading .botnav{display:none!important}
    Images never needed either route: <img> loads are not
    subject to CORS, so covers and pages always go direct.
 ══════════════════════════════════════════════════ */
-const APP_VERSION='2026.12.11.2';
+const APP_VERSION='2026.12.14.1';
 function timeoutSignal(ms){if(typeof AbortSignal.timeout==='function')return AbortSignal.timeout(ms);const controller=new AbortController();setTimeout(()=>controller.abort(),ms);return controller.signal;}
 let PROXY_BASE=localStorage.getItem('inkflow_proxy')||'https://inkflow-proxy.vercel.app';
 const NET={route:'unknown'};   /* unknown | direct | proxy */
@@ -1001,8 +1001,15 @@ function saveRS(){localStorage.setItem('inkflow_reader',JSON.stringify(RS));}
    TTL by volatility.
 ══════════════════════════════════════════════════ */
 const CACHE=new Map();
+const PENDING_CACHE=new Map();
 const TTL={detail:30*60e3,chapters:2*60e3,list:2*60e3,tags:24*60*60e3};
 async function cached(key,ttl,fn){
+  if(PENDING_CACHE.has(key))return PENDING_CACHE.get(key);
+  const pending=readCached(key,ttl,fn);
+  PENDING_CACHE.set(key,pending);
+  try{return await pending;}finally{PENDING_CACHE.delete(key);}
+}
+async function readCached(key,ttl,fn){
   const hit=CACHE.get(key);
   if(hit&&Date.now()-hit.t<ttl)return hit.v;
   let v;
@@ -1204,7 +1211,7 @@ function mdTit(m){const t=m.attributes?.title||{};return t.en||t['ja-ro']||t.ja|
 function mdCard(m){
   const a=m.attributes||{};
   return{id:'md:'+m.id,rawId:m.id,src:'md',title:mdTit(m),cover:mdCov(m,'512'),
-    lang:a.originalLanguage,status:a.status||'',
+    aliases:(a.altTitles||[]).flatMap(t=>Object.values(t)),lang:a.originalLanguage,status:a.status||'',
     year:a.year||'',rating:a.contentRating||'',
     /* both already ride along in the response — no extra requests.
        langs is undefined on some payloads, so absence never filters. */
@@ -1613,7 +1620,13 @@ function libraryTitles(){
   for(const h of history_())if(!seen.has(h.mangaId))seen.set(h.mangaId,h);
   return[...seen.values()];
 }
+let libraryCheckRunning=false;
 async function checkLibraryUpdates(loud){
+  if(libraryCheckRunning)return;
+  libraryCheckRunning=true;
+  try{await runLibraryChecks(loud);}finally{libraryCheckRunning=false;}
+}
+async function runLibraryChecks(loud){
   const titles=libraryTitles();
   if(!titles.length){document.getElementById('libshelf').innerHTML='';return;}
   if(loud)toast('Checking for new chapters…');
@@ -1621,18 +1634,20 @@ async function checkLibraryUpdates(loud){
   const rs=[];
   for(let start=0;start<titles.length;start+=3){
   rs.push(...await Promise.allSettled(titles.slice(start,start+3).map(async t=>{
+    try{
     const prov=providerFor(t.mangaId);if(!prov)return null;
     const chs=await withTimeout(linkedChapters(t.mangaId),30000,prov.label);
     if(!chs.length)throw new Error('No verified chapter list');
     const latest=chs[chs.length-1];
     const hist=history_().find(h=>h.mangaId===t.mangaId);
-    const idx=hist?chs.findIndex(c=>c.rawId===hist.chId):-1;
+    const idx=hist?chs.findIndex(c=>c.rawId===hist.chId||c.variants?.some(v=>v.rawId===hist.chId)):-1;
     const row={...t,latest,unread:idx>=0?chs.length-1-idx:(hist?0:chs.length),total:chs.length,resumeId:hist?.chId,chNum:hist?.chNum,checked:Date.now()};
     checks[t.mangaId]=row;return row;
+    }catch(error){checks[t.mangaId]={...checks[t.mangaId],attempted:Date.now(),error:String(error.message||error)};throw error;}
   })));
   }
   LS.set('ailis_library_checks',checks);
-  const rows=titles.map(t=>checks[t.mangaId]).filter(Boolean).sort((a,b)=>b.unread-a.unread);
+  const rows=titles.map(t=>checks[t.mangaId]).filter(r=>r?.latest).sort((a,b)=>b.unread-a.unread);
   renderLibShelf(rows);
   if(loud){
     const n=rows.filter(r=>r.unread>0).length;
@@ -1680,7 +1695,7 @@ function renderLibrary(){
     const order=document.getElementById('library-sort').value;
     list.sort((a,b)=>order==='title'?a.title.localeCompare(b.title):order==='unread'?(checks[b.id]?.unread||0)-(checks[a.id]?.unread||0):b.at-a.at);
     el.innerHTML=list.length
-      ?`<div class="grid${denseGrid?' dense':''}">${list.map(s=>'<div>'+card({id:s.id,title:s.title,cover:s.cover,lang:s.lang,status:checks[s.id]?checks[s.id].unread+' unread':''})+`<select class="sel" aria-label="Reading status for ${esc(s.title)}" onchange="setReadingStatus('${esc(s.id)}',this.value)">${['planned','reading','completed'].map(v=>`<option value="${v}"${(statuses[s.id]||'planned')===v?' selected':''}>${v==='planned'?'Plan to read':v==='reading'?'Reading':'Completed'}</option>`).join('')}</select></div>`).join('')}</div>`
+      ?`<div class="grid${denseGrid?' dense':''}">${list.map(s=>'<div>'+card({id:s.id,title:s.title,cover:s.cover,lang:s.lang,status:Number.isFinite(checks[s.id]?.unread)?checks[s.id].unread+' unread':''})+`<small style="display:block;margin:6px 0;color:var(--paper-2)">${checks[s.id]?.error?'Check failed; last success ': 'Checked '}${checks[s.id]?.checked?esc(new Date(checks[s.id].checked).toLocaleString()):'Never'}</small><select class="sel" aria-label="Reading status for ${esc(s.title)}" onchange="setReadingStatus('${esc(s.id)}',this.value)">${['planned','reading','completed'].map(v=>`<option value="${v}"${(statuses[s.id]||'planned')===v?' selected':''}>${v==='planned'?'Plan to read':v==='reading'?'Reading':'Completed'}</option>`).join('')}</select></div>`).join('')}</div>`
       :emptyBlock('Nothing saved yet','Open any title and press Save to keep it here.');
     sweepImages(el);
     return;
@@ -1884,9 +1899,12 @@ si.addEventListener('input',e=>{
   searchTimer=setTimeout(()=>doSearch(q),340);
 });
 document.addEventListener('click',e=>{if(!e.target.closest('.sw'))document.getElementById('sd').style.display='none';});
+let searchSequence=0;
 async function doSearch(q){
+  const sequence=++searchSequence;
   const drop=document.getElementById('sd');
-  const res=dedup(await gather('search',p=>p.search(q),10000)).filter(m=>norm(m.title).includes(norm(q)));
+  const res=dedup(await cached('search:'+matureMode+':'+norm(q),TTL.list,()=>gather('search',p=>p.search(q),10000))).filter(m=>[m.title,...(m.aliases||[])].some(title=>norm(title).includes(norm(q))));
+  if(sequence!==searchSequence||si.value.trim()!==q)return;
   if(!res.length){drop.innerHTML='<div style="padding:14px;font-size:12px;color:var(--paper-2)">No titles matched.</div>';return;}
   drop.innerHTML=res.map(m=>{
     const[kind]=kindOf(m.lang);
@@ -2192,6 +2210,20 @@ function navButtons(){
   document.getElementById('rbb-t').textContent=curManga?.title||'';
   document.getElementById('rbb-c').textContent=ch?.num?'Chapter '+ch.num:'';
 }
+async function resolveRelease(ch){
+  const releases=[ch,...(ch.variants||[])],seen=new Set();
+  for(const release of releases){
+    const key=release.src+':'+release.rawId;
+    if(seen.has(key))continue;seen.add(key);
+    const provider=providerFor(key);
+    if(!provider)continue;
+    try{
+      const pages=await provider.pages(release.rawId);
+      if(pages?.length)return {pages,chapter:{...ch,...release,id:key}};
+    }catch{}
+  }
+  return {pages:[],chapter:ch};
+}
 let pageLoadSequence=0;
 let offlinePageURLs=[];
 async function loadPages(ch){
@@ -2202,10 +2234,12 @@ async function loadPages(ch){
   document.getElementById('pr').style.display='none';
   document.getElementById('sr').style.display='flex';
   document.getElementById('rl').style.display='block';
-  const prov=providerFor(ch.id||ch.src+':x');
-  let pg=prov?await prov.pages(ch.rawId).catch(()=>[]):[];
+  const resolved=await resolveRelease(ch);
+  let pg=resolved.pages;
   if(sequence!==pageLoadSequence)return;
-  if(!pg.length&&ch.variants?.length>1)toast('This release is unavailable. Choose another release from the chapter list.','err');
+  const originalId=ch.rawId;
+  ch=resolved.chapter;window._ch=ch;
+  if(pg.length&&ch.rawId!==originalId)toast('Switched to another available release');
   document.getElementById('rl').style.display='none';
   if(!pg.length){
     document.getElementById('sr').innerHTML=`<div class="empty" style="max-width:440px"><h3>This chapter did not load</h3>
@@ -2216,7 +2250,7 @@ async function loadPages(ch){
       </div></div>`;
     return;
   }
-  pages=pg;curPg=getPos(ch.rawId);
+  pages=pg;curPg=getPos(originalId);
   renderReader();
   if(curManga){renderSpine();}
 }
