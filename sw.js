@@ -1,4 +1,4 @@
-const SHELL = 'ailis-shell-2026-12-11-2';
+const SHELL = 'ailis-shell-2026-12-14-1';
 const ROOT = new URL('./', self.location).href;
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(SHELL).then(cache => cache.addAll([ROOT, new URL('index.html', ROOT).href, new URL('offline.js', ROOT).href, new URL('feeds.js', ROOT).href])));
