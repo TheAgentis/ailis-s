@@ -6,13 +6,14 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const coreContext=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(root,'library-core.js'),'utf8')+';this.core=AilisCore;',coreContext);
 test('all shipped JavaScript parses', () => {
   new vm.Script(script);
-  for (const name of ['offline.js','feeds.js','sw.js']) new vm.Script(fs.readFileSync(path.join(root,name),'utf8'));
+  for (const name of ['offline.js','feeds.js','sw.js','library-core.js','sync.js','fuse.basic.min.js']) new vm.Script(fs.readFileSync(path.join(root,name),'utf8'));
 });
 test('chapter merging preserves decimals, volumes, oneshots and release identity', () => {
   const code = script.slice(script.indexOf('function chapterKey('), script.indexOf('async function linkedChapters('));
-  const ctx = vm.createContext({curManga:null});vm.runInContext(code,ctx);
+  const ctx = vm.createContext({curManga:null,AilisCore:coreContext.core});vm.runInContext(code,ctx);
   const c = (num,src,rawId,volume) => ({num,src,rawId,volume});
   const result = ctx.mergeChapters([[c('10','md','a'),c('10.5','md','b'),c(null,'md','c')],[c('10','kt','d'),c(null,'kt','e'),c('10','md','f','2')]]);
   assert.equal(result.length,5);
@@ -54,7 +55,7 @@ test('image recovery keeps position and never switches after navigating away',as
   const code=script.slice(script.indexOf('let imageRecoverySequence='),script.indexOf('async function downloadCurrentChapter('));
   let rendered=0,resolve;
   const ch={src:'md',rawId:'a',variants:[{src:'md',rawId:'a'},{src:'pl',rawId:'b'}]};
-  const ctx=vm.createContext({window:{_ch:ch},pageLoadSequence:1,pages:[],curPg:0,getPos:()=>3,renderReader:()=>rendered++,toast:()=>{},resolveRelease:async c=>({chapter:c,pages:['1','2']})});
+  const ctx=vm.createContext({window:{_ch:ch},pageLoadSequence:1,pages:['1','2','3','4'],curPg:0,AilisCore:coreContext.core,savePos:()=>{},getPos:()=>3,renderReader:()=>rendered++,toast:()=>{},resolveRelease:async c=>({chapter:c,pages:['1','2']})});
   vm.runInContext(code,ctx);await ctx.recoverImageRelease();
   assert.equal(ctx.window._ch.rawId,'b');assert.equal(ctx.curPg,1);assert.equal(rendered,1);
   ctx.pageLoadSequence=10;ctx.window._ch=ch;ctx.resolveRelease=()=>new Promise(r=>resolve=r);
