@@ -365,12 +365,14 @@ main{max-width:1500px;margin:0 auto;padding:24px 20px 60px}
 .spage{width:100%;display:block;background:var(--panel-2);border-radius:3px;opacity:0;transition:opacity .35s;min-height:70px}
 .spage.vis{opacity:1}
 .fit-w .spage{max-width:860px}
-.fit-h .spage{max-width:none;width:auto;max-height:calc(100dvh - 62px)}
-.fit-n .spage{max-width:1400px}
+.fit-h .spage{max-width:100%;width:auto;max-height:calc(100dvh - 62px);object-fit:contain}
+.fit-n .spage{width:auto;max-width:min(100%,1400px)}
 #pr{display:none;flex-direction:column;align-items:center;justify-content:center;min-height:calc(100dvh - 50px);padding:10px}
 .pw{position:relative;display:flex;gap:3px;justify-content:center;max-width:100%}
 .pw.rtl{flex-direction:row-reverse}
-.pimg{max-width:100%;max-height:calc(100dvh - 130px);display:block;background:var(--panel-2);border-radius:3px;opacity:0;transition:opacity .3s}
+.pimg{min-width:0;max-width:100%;max-height:calc(100dvh - 130px);object-fit:contain;display:block;background:var(--panel-2);border-radius:3px;opacity:0;transition:opacity .3s}
+.pw.spread .pimg{max-width:calc(50% - 2px)}
+.pnav:focus-visible{opacity:1;outline:2px solid var(--signal);outline-offset:-2px}
 .pimg.vis{opacity:1}
 .pnav{position:absolute;top:0;bottom:0;width:38%;display:grid;place-items:center;cursor:pointer;opacity:0;transition:opacity .18s;z-index:3}
 .pnav:hover{opacity:1}
@@ -587,8 +589,8 @@ body.reading .botnav{display:none!important}
       <h1 class="hero-title" id="hero-title">Loading</h1>
       <p class="hero-desc" id="hero-desc"></p>
       <div class="hero-btns">
-        <button class="btn p" id="hero-read">Start reading</button>
-        <button class="btn" id="hero-more">Details</button>
+        <button class="btn p" id="hero-read" disabled>Start reading</button>
+        <button class="btn" id="hero-more" disabled>Details</button>
       </div>
       <div class="hero-dots" id="hero-dots"></div>
     </div>
@@ -751,8 +753,8 @@ body.reading .botnav{display:none!important}
     <div class="pw" id="pw">
       <img class="pimg" id="pi-a" alt="" referrerpolicy="no-referrer" onerror="imgFail(this)">
       <img class="pimg" id="pi-b" alt="" style="display:none" referrerpolicy="no-referrer" onerror="imgFail(this)">
-      <div class="pnav l" onclick="pageStep(-1)"><span>‹</span></div>
-      <div class="pnav r" onclick="pageStep(1)"><span>›</span></div>
+      <button type="button" class="pnav l" aria-label="Turn page left" onclick="pageStep(-1)"><span>‹</span></button>
+      <button type="button" class="pnav r" aria-label="Turn page right" onclick="pageStep(1)"><span>›</span></button>
     </div>
     <p class="pc mono" id="pc"></p>
   </div>
@@ -777,7 +779,7 @@ body.reading .botnav{display:none!important}
   <input id="proxy-input" class="txt" type="text" placeholder="https://inkflow-proxy.vercel.app">
   <div style="display:flex;gap:8px">
     <button class="btn p" style="flex:1;justify-content:center" onclick="saveProxy()">Save and reload</button>
-    <button class="btn" onclick="clearProxy()" id="clearproxy" style="display:none">Remove</button>
+    <button class="btn" onclick="clearProxy()" id="clearproxy" style="display:none">Reset default</button>
     <button class="btn" onclick="closeModal()">Cancel</button>
   </div>
 </div></div>
@@ -859,7 +861,7 @@ body.reading .botnav{display:none!important}
    Images never needed either route: <img> loads are not
    subject to CORS, so covers and pages always go direct.
 ══════════════════════════════════════════════════ */
-const APP_VERSION='2026.12.14.3';
+const APP_VERSION='2026.12.14.4';
 function timeoutSignal(ms){if(typeof AbortSignal.timeout==='function')return AbortSignal.timeout(ms);const controller=new AbortController();setTimeout(()=>controller.abort(),ms);return controller.signal;}
 let PROXY_BASE=localStorage.getItem('inkflow_proxy')||'https://inkflow-proxy.vercel.app';
 const NET={route:'unknown'};   /* unknown | direct | proxy */
@@ -1011,25 +1013,27 @@ function saveRS(){localStorage.setItem('inkflow_reader',JSON.stringify(RS));}
 ══════════════════════════════════════════════════ */
 const CACHE=new Map();
 const PENDING_CACHE=new Map();
+const CACHE_EPOCH=new Map();
 const TTL={detail:30*60e3,chapters:2*60e3,list:2*60e3,tags:24*60*60e3};
 async function cached(key,ttl,fn){
   if(PENDING_CACHE.has(key))return PENDING_CACHE.get(key);
   const pending=readCached(key,ttl,fn);
   PENDING_CACHE.set(key,pending);
-  try{return await pending;}finally{PENDING_CACHE.delete(key);}
+  try{return await pending;}finally{if(PENDING_CACHE.get(key)===pending)PENDING_CACHE.delete(key);}
 }
 async function readCached(key,ttl,fn){
+  const epoch=CACHE_EPOCH.get(key)||0;
   const hit=CACHE.get(key);
   if(hit&&Date.now()-hit.t<ttl)return hit.v;
   let v;
   try{v=await fn();}catch(error){if(hit)return hit.v;throw error;}
   if(hit&&(v==null||(Array.isArray(v)&&!v.length)))return hit.v;
-  CACHE.set(key,{t:Date.now(),v});
+  if((CACHE_EPOCH.get(key)||0)===epoch)CACHE.set(key,{t:Date.now(),v});
   if(CACHE.size>180){const k=CACHE.keys().next().value;CACHE.delete(k);}
   return v;
 }
 function bustCache(prefix){
-  for(const k of[...CACHE.keys()])if(k.startsWith(prefix))CACHE.delete(k);
+  for(const k of new Set([...CACHE.keys(),...PENDING_CACHE.keys()]))if(k.startsWith(prefix)){CACHE.delete(k);PENDING_CACHE.delete(k);CACHE_EPOCH.set(k,(CACHE_EPOCH.get(k)||0)+1);}
 }
 
 /* ══════════════════════════════════════════════════
@@ -1171,7 +1175,7 @@ function withTimeout(p,ms,label){
 async function gather(cap,fn,ms=15000){
   const ps=activeProviders(cap);
   if(!ps.length)return[];
-  const rs=await Promise.allSettled(ps.map(p=>withTimeout(Promise.resolve(fn(p)),ms,p.label)));
+  const rs=await Promise.allSettled(ps.map(p=>withTimeout(Promise.resolve().then(()=>fn(p)),ms,p.label)));
   rs.forEach((r,i)=>{ps[i].health={ok:r.status==='fulfilled',empty:r.status==='fulfilled'&&!r.value?.length,checked:Date.now(),error:r.status==='rejected'?String(r.reason?.message||r.reason):''};});
   renderSrcBar();
   return rs.flatMap(r=>r.status==='fulfilled'?(r.value||[]):[]);
@@ -1553,10 +1557,13 @@ async function loadHome(){
   clearInterval(libTimer);
   libTimer=setInterval(()=>checkLibraryUpdates(),2*60*1000);
 }
+let featuredSequence=0;
 async function loadFeatured(){
+  const sequence=++featuredSequence;
   const g=document.getElementById('hg');
   g.innerHTML=skGrid();
   const items=dedup(await gather('list',p=>p.list({mode:hMode,lang:typeFilter})));
+  if(sequence!==featuredSequence)return;
   if(!items.length){
     showNoRoute();
     g.innerHTML=emptyBlock('Could not reach the catalog',
@@ -1574,6 +1581,7 @@ async function loadFeatured(){
     const p=providerFor(i.id);
     return p?.hasReadable?await p.hasReadable(i.rawId):true;
   }));
+  if(sequence!==featuredSequence)return;
   heroItems=pool.filter((_,n)=>checks[n].status!=='fulfilled'||checks[n].value).slice(0,6);
   if(!heroItems.length)heroItems=pool.slice(0,6);
   if(heroItems.length){setHero(0);startHero();}
@@ -1586,7 +1594,7 @@ async function loadHomeUpdates(){
 }
 function htab(mode,el){
   hMode=mode;
-  document.querySelectorAll('.tbar .tab').forEach(t=>t.classList.remove('on'));
+  document.querySelectorAll('#hp .tab').forEach(t=>t.classList.remove('on'));
   el.classList.add('on');loadFeatured();
 }
 function setType(lang,el){
@@ -1613,8 +1621,9 @@ function setHero(i){
   img.classList.remove('vis');img.dataset.tried='';img.dataset.src=it.cover;
   img.onload=()=>img.classList.add('vis');img.onerror=()=>imgFail(img);img.src=disp(it.cover);
   document.getElementById('hero-dots').innerHTML=heroItems.map((_,n)=>`<div class="hero-dot${n===i?' on':''}" onclick="setHero(${n})"></div>`).join('');
-  document.getElementById('hero-read').onclick=()=>showDetail(it.id);
+  document.getElementById('hero-read').onclick=()=>startTitle(it.id);
   document.getElementById('hero-more').onclick=()=>showDetail(it.id);
+  document.getElementById('hero-read').disabled=false;document.getElementById('hero-more').disabled=false;
   const prov=providerFor(it.id);
   prov?.detail(it.rawId).then(d=>{
     if(heroIdx===i&&d)document.getElementById('hero-desc').textContent=d.desc||'';
@@ -1837,13 +1846,18 @@ function paintMature(){
   b.textContent=MATURE_LABEL[matureMode];
   b.classList.toggle('on',matureMode!=='off');
 }
+let browseSequence=0;
 async function loadBrowse(more=false){
   const g=document.getElementById('bg');
-  if(!more){bOff=0;bDone=false;g.innerHTML=skGrid();}
+  if(!more){++browseSequence;bLoading=false;bOff=0;bDone=false;g.innerHTML=skGrid();}
+  const sequence=browseSequence;
   if(bLoading||bDone)return;
   bLoading=true;
   document.getElementById('bsentinel').textContent='Loading…';
-  const rawItems=await gather('browse',p=>p.browse(browseOpts()));
+  const options=browseOpts();
+  const filtered=Boolean(options.tagId||options.lang||options.status||options.demo||options.mature==='only');
+  const rawItems=await gather('browse',p=>filtered&&p.id!=='md'?[]:p.browse({...options,offset:p.id==='kt'?options.offset/96*20:options.offset}));
+  if(sequence!==browseSequence)return;
   const items=dedup(rawItems);
   if(!more)g.innerHTML='';
   /* an empty page after filtering is not the end of the catalog —
@@ -1903,9 +1917,11 @@ async function gfilt(name,el){
   if(name){
     if(!Object.keys(tagMap).length){
       const td=await apiFetch(`${MDEX}/manga/tag`).catch(()=>null);
+      if(!el.classList.contains('on'))return;
       (td?.data||[]).forEach(t=>{const n=t.attributes?.name?.en;if(n)tagMap[n]=t.id;});
     }
     bGenreId=tagMap[name]||'';
+    if(!bGenreId){document.querySelectorAll('#gbar .chip').forEach((chip,i)=>chip.classList.toggle('on',i===0));toast('Genre metadata is unavailable from the source','err');return loadBrowse();}
   }
   loadBrowse();
 }
@@ -1938,13 +1954,15 @@ const searchFilters={source:'all',language:'all',status:'all',genre:'all'};
 function filterSearchTitle(m){return (searchFilters.source==='all'||String(m.id).split(':')[0]===searchFilters.source)&&(searchFilters.language==='all'||m.lang===searchFilters.language)&&(searchFilters.status==='all'||String(m.status||'').toLowerCase()===searchFilters.status)&&(searchFilters.genre==='all'||(m.tags||[]).some(t=>String(t).toLowerCase()===searchFilters.genre));}
 function paintSearch(results,q,pending,failed){
   lastSearch={results,q,pending,failed};
-  const drop=document.getElementById('sd');drop.replaceChildren();
-  const controls=document.createElement('div');controls.style.cssText='display:flex;flex-wrap:wrap;gap:5px;padding:8px';
+  const drop=document.getElementById('sd');
+  let controls=drop.querySelector('.search-filters');
+  if(!controls){controls=document.createElement('div');controls.className='search-filters';controls.style.cssText='display:flex;flex-wrap:wrap;gap:5px;padding:8px';
   for(const [key,label,options] of [['source','Source',[['all','All sources'],...activeProviders('search').map(p=>[p.id,p.label])]],['language','Original language',[['all','All languages'],['ja','Japanese'],['ko','Korean'],['zh','Chinese']]],['status','Publication status',[['all','All statuses'],['ongoing','Ongoing'],['completed','Completed']]],['genre','Genre',[['all','All genres'],...['action','romance','fantasy','horror','comedy'].map(v=>[v,v])]]]){
     const select=document.createElement('select');select.className='sel';select.style.maxWidth='150px';select.setAttribute('aria-label',label);
     for(const [value,text] of options){const option=document.createElement('option');option.value=value;option.textContent=text;select.append(option);}select.value=searchFilters[key];
-    select.onchange=()=>{searchFilters[key]=select.value;paintSearch(results,q,pending,failed);};controls.append(select);
-  }drop.append(controls);
+    select.onchange=()=>{searchFilters[key]=select.value;const state=lastSearch;paintSearch(state.results,state.q,state.pending,state.failed);};controls.append(select);
+  }drop.append(controls);}
+  for(const child of [...drop.children])if(child!==controls)child.remove();
   const candidates=dedup(results).filter(filterSearchTitle);
   const exact=candidates.filter(m=>Number.isFinite(searchRank(m,q))).sort((a,b)=>searchRank(a,q)-searchRank(b,q)||a.title.localeCompare(b.title));
   const localPool=dedup([...candidates,...[...CACHE.values()].flatMap(entry=>Array.isArray(entry.v)?entry.v:[]),...saved().map(m=>({...m,src:String(m.id).split(':')[0]})),...history_().map(m=>({id:m.mangaId,title:m.mangaTitle,cover:m.mangaCover}))]).filter(filterSearchTitle);
@@ -1971,6 +1989,7 @@ si.addEventListener('keydown',e=>{
   if(e.key==='Enter'){e.preventDefault();clearTimeout(searchTimer);if(si.value.trim().length>=2){document.getElementById('sd').style.display='block';doSearch(si.value.trim());}}
 });
 document.getElementById('sd').addEventListener('keydown',e=>{
+  if(e.target.tagName==='SELECT')return;
   const buttons=[...document.querySelectorAll('#sd button')],i=buttons.indexOf(document.activeElement);
   if(e.key==='Escape'){document.getElementById('sd').style.display='none';si.focus();}
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const next=i+(e.key==='ArrowDown'?1:-1);if(next<0)si.focus();else buttons[Math.min(next,buttons.length-1)]?.focus();}
@@ -1992,11 +2011,26 @@ function pickSearch(id){
 }
 async function randomTitle(){
   toast('Finding something…');
-  const off=Math.floor(Math.random()*4000);
-  const d=await apiFetch(`${MDEX}/manga?limit=1&offset=${off}${MD_BASE}&order[followedCount]=desc`).catch(()=>null);
-  const m=d?.data?.[0];
-  if(m&&mdTit(m))showDetail('md:'+m.id);
+  const route=location.hash;
+  const items=dedup(await gather('list',p=>p.list({mode:'popular'})));
+  if(location.hash!==route)return;
+  const m=items[Math.floor(Math.random()*items.length)];
+  if(m)showDetail(m.id);
   else toast('Could not reach the catalog','err');
+}
+let titleStartSequence=0;
+async function startTitle(id){
+  const sequence=++titleStartSequence,route=location.hash,provider=providerFor(id);
+  if(!provider)return;
+  toast('Opening chapter…');
+  try{
+    const [manga,chapters]=await Promise.all([provider.detail(rawOf(id)),linkedChapters(id)]);
+    if(sequence!==titleStartSequence||location.hash!==route)return;
+    if(!manga||!chapters.length){toast('No readable chapters available','err');return showDetail(id);}
+    curManga=manga;curChapters=chapters;
+    const history=lastRead(id),index=history?chapters.findIndex(c=>c.rawId===history.chId||c.variants?.some(v=>v.rawId===history.chId)||history.chapterKey===chapterKey(c)):-1;
+    openCh(Math.max(0,index));
+  }catch{if(sequence===titleStartSequence&&location.hash===route)toast('This title could not load','err');}
 }
 
 /* ══════════════════════════════════════════════════
@@ -2041,7 +2075,8 @@ async function linkSource(){
   if(!modal){modal=document.createElement('div');modal.id='m-link';modal.className='modal';document.body.appendChild(modal);}
   modal.classList.add('open');modal.innerHTML='<div class="modal-box"><h2>Link a source</h2><p>Searching for matching titles...</p><button class="btn" onclick="closeModal()">Cancel</button></div>';
   const matches=await gather('search',p=>p.search(title));
-  if(curManga?.id!==id)return closeModal();
+  if(!modal.classList.contains('open'))return;
+  if(curManga?.id!==id){modal.classList.remove('open');return;}
   const box=modal.firstElementChild;box.innerHTML='<h2>Link a source</h2><button class="btn" onclick="closeModal()">Cancel</button>';
   for(const match of matches.filter(m=>m.id!==id)){
     const button=document.createElement('button');button.className='btn';button.style.margin='8px';
@@ -2058,16 +2093,19 @@ async function saveSourceLink(id,value){
   closeModal();
   await refreshLinkedChapters();
 }
-async function refreshLinkedChapters(){
+async function refreshLinkedChapters(force=false){
   if(!curManga)return;
   const id=curManga.id;
+  if(force)for(const key of [id,...(sourceLinks()[id]||[])]){bustCache('linked:'+key);bustCache('chs:'+rawOf(key));}
   const fresh=await linkedChapters(id);
   if(curManga?.id!==id)return;
   if(!fresh.length&&curChapters.length)return toast('Sources unavailable; keeping chapter list','err');
   curChapters=fresh;renderChapters();renderSpine();renderDetailButtons();
   document.getElementById('cht').textContent=fresh.length+' chapters · Checked '+new Date().toLocaleTimeString();
 }
+let detailSequence=0;
 async function renderDetail(id){
+  const sequence=++detailSequence,route=location.hash;
   hideAll();document.body.classList.remove('reading');
   document.getElementById('dp').style.display='block';
   window.scrollTo(0,0);
@@ -2080,6 +2118,7 @@ async function renderDetail(id){
   const prov=providerFor(id);
   if(!prov){document.getElementById('dtt').textContent='Unrecognised source';return;}
   const d=await prov.detail(rawOf(id)).catch(()=>null);
+  if(sequence!==detailSequence||location.hash!==route)return;
   if(!d){
     document.getElementById('dtt').textContent='Could not load';
     document.getElementById('chl').innerHTML=emptyBlock('This title did not load','The source may be down, or the id may be stale.','Back','goBack()');
@@ -2101,7 +2140,9 @@ async function renderDetail(id){
     (d.author?`<span class="badge b-mut">${esc(d.author)}</span>`:'')+
     (d.tags||[]).map(t=>`<span class="badge b-mut">${esc(t)}</span>`).join('');
 
-  curChapters=await linkedChapters(id);
+  const chapters=await linkedChapters(id);
+  if(sequence!==detailSequence||location.hash!==route)return;
+  curChapters=chapters;
   /* the only place we learn the truth — feed it back to the grids */
   if(curChapters.length)unmarkEmpty(id);else markEmpty(id);
   document.getElementById('cht').textContent=`${curChapters.length} chapter${curChapters.length===1?'':'s'}`;
@@ -2137,17 +2178,18 @@ async function loadRelated(prov,d){
 function renderDetailButtons(){
   if(!curManga)return;
   const lr=lastRead(curManga.id);
-  const idx=lr?curChapters.findIndex(c=>c.rawId===lr.chId):-1;
+  const idx=lr?curChapters.findIndex(c=>c.rawId===lr.chId||c.variants?.some(v=>v.rawId===lr.chId)||lr.chapterKey===chapterKey(c)):-1;
   let h='';
   if(idx>=0){
     h+=`<button class="btn p" onclick="openCh(${idx})">Continue Ch. ${esc(curChapters[idx].num||'?')}</button>`;
-    if(idx+1<curChapters.length)h+=`<button class="btn" onclick="openCh(${idx+1})">Next unread</button>`;
+    const next=curChapters.findIndex((c,i)=>i>idx&&!isRead(curManga.id,c.rawId));
+    if(next>=0)h+=`<button class="btn" onclick="openCh(${next})">Next unread</button>`;
   }else if(curChapters.length){
     h+=`<button class="btn p" onclick="openCh(0)">Start reading</button>`;
   }
   h+=`<button class="btn ${isSaved(curManga.id)?'on':''}" onclick="toggleSave('${esc(curManga.id)}')">${isSaved(curManga.id)?'Saved':'Save'}</button>`;
   if(!curChapters.length)h=`<p style="font-size:13px;color:var(--paper-3)">No English chapters are available for this title.</p>`+h;
-  h+=`<button class="btn" onclick="linkSource()">Link source</button><button class="btn" onclick="refreshLinkedChapters()">Refresh chapters</button>`;
+  h+=`<button class="btn" onclick="linkSource()">Link source</button><button class="btn" onclick="refreshLinkedChapters(true)">Refresh chapters</button>`;
   document.getElementById('dbs').innerHTML=h;
 }
 function renderSpine(){
@@ -2217,7 +2259,7 @@ function applyRS(){
   sr.className='fit-'+RS.fit;
   document.getElementById('pw').classList.toggle('rtl',RS.dir==='rtl');
 }
-window.addEventListener('resize',()=>{if(visible('rp'))applyRS();});
+window.addEventListener('resize',()=>{if(visible('rp')){applyRS();if(RS.mode==='page'&&pages.length)showPage(curPg);}});
 function setMode(m){RS.mode=m;saveRS();applyRS();renderReader();}
 function setFit(f){RS.fit=f;saveRS();applyRS();}
 function setDir(d){RS.dir=d;saveRS();applyRS();toast(d==='rtl'?'Reading right to left':'Reading left to right');}
@@ -2235,7 +2277,9 @@ function chooseRelease(index,variantIndex){
   const preferences=LS.get('ailis_release_preferences',{});preferences[curManga.id]={src:variant.src,group:variant.group||''};LS.set('ailis_release_preferences',preferences);
   openCh(index);
 }
+let readerRouteSequence=0;
 async function renderReaderRoute(mangaId,chId){
+  const sequence=++readerRouteSequence,route=location.hash;
   const downloaded=typeof AilisOffline!=='undefined'?AilisOffline.list().find(r=>r.manga.id===mangaId&&r.chapter.rawId===chId):null;
   if(downloaded&&!navigator.onLine)return openDownloaded(downloaded.id);
   const prov=providerFor(mangaId);
@@ -2245,8 +2289,9 @@ async function renderReaderRoute(mangaId,chId){
   document.getElementById('rl').style.display='block';
   if(!curManga||curManga.id!==mangaId){
     const d=await prov.detail(rawOf(mangaId)).catch(()=>null);
+    if(sequence!==readerRouteSequence||location.hash!==route)return;
     if(!d&&downloaded)return openDownloaded(downloaded.id);
-    if(d){curManga=d;curChapters=await linkedChapters(mangaId);}
+    if(d){const chapters=await linkedChapters(mangaId);if(sequence!==readerRouteSequence||location.hash!==route)return;curManga=d;curChapters=chapters;}
   }
   const i=curChapters.findIndex(c=>c.rawId===chId||c.variants?.some(v=>v.rawId===chId));
   curChIdx=i>=0?i:0;
@@ -2298,6 +2343,8 @@ async function resolveRelease(ch){
 let pageLoadSequence=0;
 let offlinePageURLs=[];
 async function loadPages(ch){
+  const route=location.hash;
+  const quality=document.getElementById('quality-select');if(quality)quality.disabled=false;
   offlinePageURLs.forEach(URL.revokeObjectURL);offlinePageURLs=[];
   const sequence=++pageLoadSequence;
   window._ch=ch;
@@ -2307,7 +2354,7 @@ async function loadPages(ch){
   document.getElementById('rl').style.display='block';
   const resolved=await resolveRelease(ch);
   let pg=resolved.pages;
-  if(sequence!==pageLoadSequence)return;
+  if(sequence!==pageLoadSequence||location.hash!==route)return;
   const originalId=ch.rawId;
   ch=resolved.chapter;window._ch=ch;
   if(pg.length&&ch.rawId!==originalId)toast('Switched to another available release');
@@ -2360,7 +2407,7 @@ async function openDownloaded(id){
     curManga=row.manga;curChapters=row.chapters;curChIdx=curChapters.findIndex(c=>c.rawId===row.chapter.rawId||c.variants?.some(v=>v.rawId===row.chapter.rawId));
     window._ch=row.chapter;pages=urls;curPg=getPos(row.chapter.rawId);showReader();applyRS();
     document.getElementById('rttl').textContent=row.manga.title+' · Offline';document.getElementById('rci').textContent='Ch. '+(row.chapter.num||'?');
-    document.getElementById('rl').style.display='none';navButtons();renderReader();
+    document.getElementById('rl').style.display='none';navButtons();document.getElementById('quality-select').disabled=true;renderReader();
   }catch(error){toast(error.message,'err');}
 }
 function renderDownloads(el){
@@ -2378,7 +2425,7 @@ function renderDownloads(el){
   for(const row of rows){
     const line=document.createElement('div');line.className='row';
     const open=document.createElement('button');open.className='btn';open.textContent=row.manga.title+' · Ch. '+(row.chapter.num||'?');open.onclick=()=>openDownloaded(row.id);
-    const remove=document.createElement('button');remove.className='btn sm';remove.textContent='Remove download';remove.onclick=async()=>{await AilisOffline.remove(row.id);renderDownloads(el);};
+    const remove=document.createElement('button');remove.className='btn sm';remove.textContent='Remove download';remove.onclick=async()=>{remove.disabled=true;try{await AilisOffline.remove(row.id);renderDownloads(el);}catch(error){toast(error.message,'err');}finally{remove.disabled=false;}};
     line.append(open,remove);el.appendChild(line);
   }
   if(navigator.storage?.estimate)navigator.storage.estimate().then(({usage,quota})=>{if(!el.isConnected)return;const note=document.createElement('p');note.textContent=Math.round(usage/1048576)+' MB used of approximately '+Math.round(quota/1048576)+' MB browser storage';el.appendChild(note);});
@@ -2401,6 +2448,7 @@ function showPage(n){
   const a=document.getElementById('pi-a'),b=document.getElementById('pi-b');
   /* a spread on a phone gives you two unreadable half-pages */
   const two=RS.spread&&window.innerWidth>700&&pages.length>2&&curPg>0;
+  document.getElementById('pw').classList.toggle('spread',two);
   /* clear the retry flag on each swap or a single failure would
      poison every later page in the chapter */
   const put=(el,url)=>{
@@ -2540,7 +2588,7 @@ document.addEventListener('keydown',e=>{
 ══════════════════════════════════════════════════ */
 (function init(){
   if('serviceWorker' in navigator&&(location.protocol==='https:'||['localhost','127.0.0.1'].includes(location.hostname)))navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(registration=>{
-    const offer=()=>{if(!registration.waiting||document.getElementById('app-update'))return;const button=document.createElement('button');button.id='app-update';button.className='btn sm';button.textContent='Update available';button.onclick=()=>{navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});registration.waiting.postMessage('ACTIVATE_UPDATE');};document.querySelector('.logo').after(button);};
+    const offer=()=>{if(!registration.waiting||document.getElementById('app-update'))return;const button=document.createElement('button');button.id='app-update';button.className='btn sm';button.textContent='Update available';button.onclick=()=>{if(!registration.waiting)return location.reload();navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});registration.waiting.postMessage('ACTIVATE_UPDATE');};document.querySelector('.logo').after(button);};
     offer();registration.addEventListener('updatefound',()=>{const worker=registration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed')offer();});});
   }).catch(error=>console.warn('Offline startup unavailable:',error.message));
   const version=document.createElement('small');version.textContent='v'+APP_VERSION;version.style.cssText='font-size:10px;color:var(--paper-2);margin-left:8px';document.querySelector('.logo').after(version);
