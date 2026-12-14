@@ -1,18 +1,21 @@
-# Private Library Sync Preparation
+# Private Library Sync
 
-Sync is not enabled yet. No reading data is uploaded by this preparation.
+The client is implemented but disabled until a project is configured and you sign in. No reading data is uploaded before you press Sync now or enable Automatic sync.
 
 1. Create a Supabase project on the Free plan. Do not enable paid add-ons.
 2. Run `schema.sql` once in the project's SQL editor.
 3. Enable email authentication. For a personal-only project, create your own user and disable new user signups.
-4. Set the authentication Site URL and allowed redirect URL to the exact current GitHub Pages address. Update these after any repository rename.
-5. The client integration will need the project URL and publishable key only. Never put a secret or service-role key in this repository or browser.
+4. In Authentication > Email templates, use `{{ .Token }}` in the Magic Link template to deliver an email code instead of a link. The app uses email OTP and does not read credentials from URLs.
+5. In Library > Sync, enter the project URL and the publishable key starting with `sb_publishable_`. Never use a secret or service-role key. Configure, send a code, and sign in.
+6. Press Sync now to merge this device's library with your private cloud row. Enable Automatic sync only if you want uploads after edits and checks every minute while signed in. Sign in again after a reload; sessions are intentionally kept in memory only.
 
-## Remaining Integration
+## Behavior
 
-Use the official Supabase client with session persistence disabled, keeping credentials in memory. Add explicit sign-in, sign-out, sync status, and account-data removal. Sync saved titles, reading history, positions, reading statuses and confirmed source links; exclude image downloads, proxy configuration and cached feeds.
+The pinned official Supabase client keeps session tokens in memory. Synced data includes saved titles, reading history, chapter positions, reading statuses, collections, preferred releases, and confirmed source links. Image downloads, proxy settings and cached feeds stay local. Public project configuration is stored locally, not in GitHub.
 
-Use revision-checked updates (`user_id` and expected `revision`) to prevent one device silently overwriting another. A conflict must re-read and merge before retrying. Reading history should select the newest timestamp per title; saved-title deletions need timestamped tombstones. Do not enable background uploads before this merge contract is tested.
+Revision-checked writes retry conflicts. Per-record timestamps resolve edits; deletions use tombstones so removed titles do not reappear when another device syncs. Device clocks should be reasonably accurate. Local edits made during a request are merged and retried. The cloud payload is limited to 1 MB. Export remains available as an independent backup.
+
+Sign out stops automatic uploads. Delete cloud copy removes the database row and disables automatic sync on this device; local data stays. Sign out on other devices first to prevent them re-uploading their copies. This does not delete your Supabase Auth account, which is managed in the dashboard.
 
 ## Verification Before Enabling
 
@@ -23,4 +26,4 @@ Use revision-checked updates (`user_id` and expected `revision`) to prevent one 
 - Offline edits survive sign-in and conflict retries.
 - Downloaded pages never leave the device.
 
-Free-plan limits and inactivity pausing can change. Check https://supabase.com/pricing before provisioning. Database setup alone does not provide working cross-device sync.
+The project-owner must verify these policies with two test users before relying on cloud privacy. Local merge/capture tests do not substitute for live RLS tests. Free-plan limits and inactivity pausing can change. Check https://supabase.com/pricing before provisioning.
