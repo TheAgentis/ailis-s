@@ -41,6 +41,41 @@ test('concurrent cached requests share a fetch and rejected requests can retry',
   await assert.rejects(ctx.cached('retry',1000,async()=>{throw Error('offline');}));
   assert.equal((await ctx.cached('retry',1000,fetch))[0],'result');
 });
+test('search ranks exact names and aliases before spin-offs without truncation collisions',()=>{
+  const code=script.slice(script.indexOf('function searchText('),script.indexOf('function paintSearch('));
+  const ctx=vm.createContext({});vm.runInContext(code,ctx);
+  assert.ok(ctx.searchRank({title:'One Piece'},'one piece')<ctx.searchRank({title:'One Piece Party'},'one piece'));
+  assert.equal(ctx.searchRank({title:'Other',aliases:['One Piece']},'one piece'),0);
+  assert.equal(ctx.searchRank({title:'ONE-PIECE'},'one piece'),0);
+  assert.equal(ctx.searchRank({title:'Unrelated'},'one piece'),Infinity);
+  assert.notEqual(ctx.searchText('a'.repeat(40)+'x'),ctx.searchText('a'.repeat(40)+'y'));
+});
+test('image recovery keeps position and never switches after navigating away',async()=>{
+  const code=script.slice(script.indexOf('let imageRecoverySequence='),script.indexOf('async function downloadCurrentChapter('));
+  let rendered=0,resolve;
+  const ch={src:'md',rawId:'a',variants:[{src:'md',rawId:'a'},{src:'pl',rawId:'b'}]};
+  const ctx=vm.createContext({window:{_ch:ch},pageLoadSequence:1,pages:[],curPg:0,getPos:()=>3,renderReader:()=>rendered++,toast:()=>{},resolveRelease:async c=>({chapter:c,pages:['1','2']})});
+  vm.runInContext(code,ctx);await ctx.recoverImageRelease();
+  assert.equal(ctx.window._ch.rawId,'b');assert.equal(ctx.curPg,1);assert.equal(rendered,1);
+  ctx.pageLoadSequence=10;ctx.window._ch=ch;ctx.resolveRelease=()=>new Promise(r=>resolve=r);
+  const pending=ctx.recoverImageRelease();ctx.pageLoadSequence=11;resolve({chapter:{src:'pl',rawId:'b'},pages:['1']});await pending;
+  assert.equal(rendered,1);
+});
+test('search paints fast sources before slow ones and ignores superseded queries',async()=>{
+  const code=script.slice(script.indexOf('async function doSearch('),script.indexOf('function pickSearch('));
+  const pending=[],paints=[];
+  const providers=['fast','slow'].map(id=>({id,label:id,search:q=>new Promise(resolve=>pending.push({id,q,resolve}))}));
+  const si={value:'first'};
+  const ctx=vm.createContext({si,matureMode:'off',TTL:{list:100},activeProviders:()=>providers,searchText:x=>x,cached:(k,t,fn)=>fn(),withTimeout:p=>p,paintSearch:(rows,q,n)=>paints.push({q,n,count:rows.length})});
+  vm.runInContext('let searchSequence=0;'+code,ctx);
+  const first=ctx.doSearch('first');await Promise.resolve();await Promise.resolve();
+  pending.find(p=>p.id==='fast').resolve([{title:'first'}]);await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(paints.some(p=>p.q==='first'&&p.n===1&&p.count===1));
+  si.value='second';const second=ctx.doSearch('second');await Promise.resolve();await Promise.resolve();
+  const before=paints.length;pending.find(p=>p.id==='slow'&&p.q==='first').resolve([]);await first;
+  assert.equal(paints.length,before);
+  pending.filter(p=>p.q==='second').forEach(p=>p.resolve([]));await second;
+});
 test('offline downloads commit only after every page and support removal',async()=>{
   const store=new Map(),cacheStore=new Map();let fail=false;
   const localStorage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)};
