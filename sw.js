@@ -1,4 +1,4 @@
-const SHELL = 'ailis-shell-2026-12-14-3';
+const SHELL = 'ailis-shell-2026-12-14-4';
 const ROOT = new URL('./', self.location).href;
 const ASSETS=['index.html','offline.js','feeds.js','library-core.js','sync.js','fuse.basic.min.js'];
 self.addEventListener('install', event => {
