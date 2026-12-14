@@ -44,7 +44,7 @@ const AilisSync=(()=>{
   function status(text){const el=document.getElementById('sync-status');if(el)el.textContent=text;}
   function showError(error){status(error?.message||'Sync unavailable');}
   async function connect(url,key){
-    const parsed=new URL(url);
+    let parsed;try{parsed=new URL(url);}catch{throw new Error('Enter a valid HTTPS Supabase project URL.');}
     if(parsed.protocol!=='https:'||!/^([a-z0-9-]+)\.supabase\.co$/.test(parsed.hostname)||parsed.port||parsed.username||parsed.password||parsed.pathname!=='/'||parsed.search||parsed.hash)throw new Error('Use your HTTPS Supabase project URL.');
     if(!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))throw new Error('Use a publishable key, not a secret or service-role key.');
     const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm');
