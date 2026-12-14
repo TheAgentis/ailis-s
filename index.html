@@ -123,6 +123,9 @@ button{background:none;border:none;cursor:pointer}
 .di{display:flex;align-items:center;gap:11px;padding:9px 12px;cursor:pointer;border-bottom:1px solid var(--gutter);transition:background .12s}
 .di:last-child{border-bottom:none}
 .di:hover,.di.sel{background:var(--panel-3)}
+.di:focus-visible{outline:2px solid var(--signal);outline-offset:-2px}
+.din{min-width:0;overflow-wrap:anywhere}
+@media(max-width:700px){#sd{position:fixed;top:calc(var(--bar-h) + 4px);left:10px;right:10px;max-height:min(65vh,520px);border-radius:6px}}
 .dth{width:34px;height:48px;object-fit:cover;border-radius:4px;flex-shrink:0;background:var(--panel-2)}
 .din p{font-size:var(--s--1);font-weight:500;line-height:1.3}
 .din small{font-family:var(--f-mono);font-size:10px;color:var(--paper-3);letter-spacing:.02em}
@@ -851,7 +854,7 @@ body.reading .botnav{display:none!important}
    Images never needed either route: <img> loads are not
    subject to CORS, so covers and pages always go direct.
 ══════════════════════════════════════════════════ */
-const APP_VERSION='2026.12.14.1';
+const APP_VERSION='2026.12.14.2';
 function timeoutSignal(ms){if(typeof AbortSignal.timeout==='function')return AbortSignal.timeout(ms);const controller=new AbortController();setTimeout(()=>controller.abort(),ms);return controller.signal;}
 let PROXY_BASE=localStorage.getItem('inkflow_proxy')||'https://inkflow-proxy.vercel.app';
 const NET={route:'unknown'};   /* unknown | direct | proxy */
@@ -921,6 +924,7 @@ function imgFail(el){
     return;
   }
   el.dataset.dead='1';
+  if(el.classList.contains('spage')||el.classList.contains('pimg'))recoverImageRelease();
   if((el.classList.contains('spage')||el.classList.contains('pimg'))&&!el.nextElementSibling?.classList.contains('image-retry')){
     const retry=document.createElement('button');retry.className='btn image-retry';retry.textContent='Retry '+(el.alt||'page');
     retry.onclick=()=>{retry.remove();el.dataset.tried='';el.dataset.dead='';el.src=disp(orig);};el.after(retry);
@@ -1177,6 +1181,8 @@ function renderSrcBar(){
       :`<button class="chip" disabled style="opacity:.3">${esc(p.label)}</button>`).join('')+`</div>`;
 }
 function toggleSrc(id){
+  ++searchSequence;clearTimeout(searchTimer);
+  document.getElementById('sd').style.display='none';
   const p=PROVIDERS.get(id);if(!p?.available)return;
   p.enabled=!p.enabled;
   const s={};PROVIDERS.forEach(x=>{if(x.available)s[x.id]=x.enabled;});
@@ -1233,7 +1239,7 @@ registerProvider({
   },
 
   async search(q){
-    const d=await apiFetch(`${MDEX}/manga?title=${encodeURIComponent(q)}&limit=10${MD_BASE}`).catch(()=>null);
+    const d=await apiFetch(`${MDEX}/manga?title=${encodeURIComponent(q)}&limit=10${MD_BASE}`);
     return(d?.data||[]).map(mdCard);
   },
 
@@ -1891,6 +1897,7 @@ async function gfilt(name,el){
 ══════════════════════════════════════════════════ */
 const si=document.getElementById('si');
 si.addEventListener('input',e=>{
+  ++searchSequence;
   clearTimeout(searchTimer);
   const q=e.target.value.trim(),drop=document.getElementById('sd');
   if(q.length<2){drop.style.display='none';return;}
@@ -1900,20 +1907,54 @@ si.addEventListener('input',e=>{
 });
 document.addEventListener('click',e=>{if(!e.target.closest('.sw'))document.getElementById('sd').style.display='none';});
 let searchSequence=0;
+function searchText(value){return String(value||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');}
+function searchRank(title,query){
+  const q=searchText(query);if(!q)return Infinity;
+  return Math.min(...[title.title,...(title.aliases||[])].map(value=>{
+    const text=searchText(value);
+    return text===q?0:text.startsWith(q)?1:text.includes(q)?2:Infinity;
+  }));
+}
+function paintSearch(results,q,pending,failed){
+  const drop=document.getElementById('sd');drop.replaceChildren();
+  const rows=dedup(results).filter(m=>Number.isFinite(searchRank(m,q))).sort((a,b)=>searchRank(a,q)-searchRank(b,q)||a.title.localeCompare(b.title)).slice(0,40);
+  for(const m of rows){
+    const button=document.createElement('button');button.type='button';button.className='di';
+    button.style.cssText='width:100%;text-align:left;border:0;background:transparent;color:inherit';
+    button.onclick=()=>pickSearch(m.id);
+    if(m.cover){const image=document.createElement('img');image.className='dth';image.src=disp(m.cover);image.dataset.src=m.cover;image.alt='';image.referrerPolicy='no-referrer';image.decoding='async';image.onload=()=>imgOk(image);image.onerror=()=>imgFail(image);button.append(image);}
+    const info=document.createElement('div');info.className='din';
+    const name=document.createElement('p');name.textContent=m.title;
+    const source=document.createElement('small');source.textContent=[kindOf(m.lang)[0],providerFor(m.id)?.label,m.status].filter(Boolean).join(' · ');
+    info.append(name,source);button.append(info);drop.append(button);
+  }
+  const status=document.createElement('div');status.style.cssText='padding:12px;color:var(--paper-2);font-size:12px';
+  status.textContent=pending?`${rows.length} results · ${pending} sources searching…`:failed?`${rows.length} results · ${failed} source${failed===1?'':'s'} unavailable`:rows.length?`${rows.length} results`:'No titles matched.';
+  status.setAttribute('role','status');drop.append(status);
+}
+si.setAttribute('aria-label','Search titles');si.setAttribute('aria-controls','sd');
+si.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){++searchSequence;clearTimeout(searchTimer);document.getElementById('sd').style.display='none';}
+  if(e.key==='ArrowDown'){e.preventDefault();document.querySelector('#sd button')?.focus();}
+  if(e.key==='Enter'){e.preventDefault();clearTimeout(searchTimer);if(si.value.trim().length>=2){document.getElementById('sd').style.display='block';doSearch(si.value.trim());}}
+});
+document.getElementById('sd').addEventListener('keydown',e=>{
+  const buttons=[...document.querySelectorAll('#sd button')],i=buttons.indexOf(document.activeElement);
+  if(e.key==='Escape'){document.getElementById('sd').style.display='none';si.focus();}
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const next=i+(e.key==='ArrowDown'?1:-1);if(next<0)si.focus();else buttons[Math.min(next,buttons.length-1)]?.focus();}
+});
 async function doSearch(q){
   const sequence=++searchSequence;
-  const drop=document.getElementById('sd');
-  const res=dedup(await cached('search:'+matureMode+':'+norm(q),TTL.list,()=>gather('search',p=>p.search(q),10000))).filter(m=>[m.title,...(m.aliases||[])].some(title=>norm(title).includes(norm(q))));
-  if(sequence!==searchSequence||si.value.trim()!==q)return;
-  if(!res.length){drop.innerHTML='<div style="padding:14px;font-size:12px;color:var(--paper-2)">No titles matched.</div>';return;}
-  drop.innerHTML=res.map(m=>{
-    const[kind]=kindOf(m.lang);
-    return`<div class="di" onclick="pickSearch('${esc(m.id)}')">
-      ${m.cover?`<img class="dth" src="${esc(disp(m.cover))}" data-src="${esc(m.cover)}" alt="${esc(m.title)} cover" referrerpolicy="no-referrer" decoding="async" loading="eager" onload="imgOk(this)" onerror="imgFail(this)">`:'<div class="dth"></div>'}
-      <div class="din"><p>${esc(m.title)}</p><small>${kind}${m.status?' · '+esc(m.status):''}</small></div>
-    </div>`;}).join('');
+  const providers=activeProviders('search'),results=[];let pending=providers.length,failed=0;
+  const paint=()=>{if(sequence===searchSequence&&si.value.trim()===q)paintSearch(results,q,pending,failed);};
+  paint();
+  await Promise.all(providers.map(async provider=>{
+    try{results.push(...await cached('search:'+provider.id+':'+matureMode+':'+q.normalize('NFKC').toLowerCase(),TTL.list,()=>withTimeout(Promise.resolve().then(()=>provider.search(q)),10000,provider.label)));}
+    catch{failed++;}finally{pending--;paint();}
+  }));
 }
 function pickSearch(id){
+  ++searchSequence;clearTimeout(searchTimer);
   document.getElementById('sd').style.display='none';
   si.value='';si.blur();showDetail(id);
 }
@@ -2253,6 +2294,21 @@ async function loadPages(ch){
   pages=pg;curPg=getPos(originalId);
   renderReader();
   if(curManga){renderSpine();}
+}
+let imageRecoverySequence=-1;
+async function recoverImageRelease(){
+  const ch=window._ch,sequence=pageLoadSequence;
+  if(!ch||imageRecoverySequence===sequence||!ch.variants?.length)return;
+  imageRecoverySequence=sequence;
+  const failed=new Set([...(ch.failedReleases||[]),ch.src+':'+ch.rawId]);
+  const variants=ch.variants.filter(v=>!failed.has(v.src+':'+v.rawId));
+  if(!variants.length)return;
+  const result=await resolveRelease({...ch,...variants[0],variants});
+  if(sequence!==pageLoadSequence||!result.pages.length)return;
+  window._ch={...result.chapter,variants:ch.variants,failedReleases:[...failed]};
+  pages=result.pages;curPg=Math.min(getPos(ch.rawId),pages.length-1);
+  ++pageLoadSequence;
+  renderReader();toast('Image source failed; switched release');
 }
 async function downloadCurrentChapter(){
   const button=document.getElementById('download-chapter');
