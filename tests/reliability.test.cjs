@@ -24,6 +24,23 @@ test('encoded reader routes preserve slash-containing source IDs',()=>{
   const parts=('read/'+encodeURIComponent(id)+'/'+encodeURIComponent(chapter)).split('/');
   assert.equal(decodeURIComponent(parts[1]),id);assert.equal(decodeURIComponent(parts[2]),chapter);
 });
+test('release fallback skips failures and preserves the successful release identity',async()=>{
+  const code=script.slice(script.indexOf('async function resolveRelease('),script.indexOf('let pageLoadSequence='));
+  const ctx=vm.createContext({providerFor:id=>({pages:async raw=>{if(raw==='broken')throw Error('Unavailable');return ['page'];}})});
+  vm.runInContext(code,ctx);
+  const result=await ctx.resolveRelease({src:'md',rawId:'broken',variants:[{src:'pl',rawId:'working'}]});
+  assert.equal(result.chapter.rawId,'working');assert.equal(result.pages.length,1);
+});
+test('concurrent cached requests share a fetch and rejected requests can retry',async()=>{
+  const code=script.slice(script.indexOf('const CACHE='),script.indexOf('function bustCache('));
+  const ctx=vm.createContext({});vm.runInContext(code,ctx);
+  let calls=0;
+  const fetch=async()=>{calls++;return ['result'];};
+  await Promise.all([ctx.cached('same',1000,fetch),ctx.cached('same',1000,fetch)]);
+  assert.equal(calls,1);
+  await assert.rejects(ctx.cached('retry',1000,async()=>{throw Error('offline');}));
+  assert.equal((await ctx.cached('retry',1000,fetch))[0],'result');
+});
 test('offline downloads commit only after every page and support removal',async()=>{
   const store=new Map(),cacheStore=new Map();let fail=false;
   const localStorage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)};
