@@ -11,7 +11,7 @@ The client is implemented but disabled until a project is configured and you sig
 
 ## Behavior
 
-The pinned official Supabase client keeps session tokens in memory. Synced data includes saved titles, reading history, chapter positions, reading statuses, collections, preferred releases, and confirmed source links. Image downloads, proxy settings and cached feeds stay local. Public project configuration is stored locally, not in GitHub.
+The pinned official Supabase client keeps session tokens in memory. Synced data includes saved titles, reading history, chapter completion, chapter positions, reading statuses, collections, preferred releases, and confirmed source links. Image downloads, proxy settings and cached feeds stay local. Public project configuration is stored locally, not in GitHub.
 
 Revision-checked writes retry conflicts. Per-record timestamps resolve edits; deletions use tombstones so removed titles do not reappear when another device syncs. Device clocks should be reasonably accurate. Local edits made during a request are merged and retried. The cloud payload is limited to 1 MB. Export remains available as an independent backup.
 
