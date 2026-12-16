@@ -9,7 +9,8 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const coreContext=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(root,'library-core.js'),'utf8')+';this.core=AilisCore;',coreContext);
 test('all shipped JavaScript parses', () => {
   new vm.Script(script);
-  for (const name of ['offline.js','feeds.js','sw.js','library-core.js','sync.js','fuse.basic.min.js']) new vm.Script(fs.readFileSync(path.join(root,name),'utf8'));
+  new vm.Script(html.match(/<script id="startup-guard">([\s\S]*?)<\/script>/)[1]);
+  for (const name of ['offline.js','feeds.js','sw.js','library-core.js','backup.js','sync.js','fuse.basic.min.js']) new vm.Script(fs.readFileSync(path.join(root,name),'utf8'));
 });
 test('chapter merging preserves decimals, volumes, oneshots and release identity', () => {
   const code = script.slice(script.indexOf('function chapterKey('), script.indexOf('async function linkedChapters('));
@@ -81,10 +82,10 @@ test('offline downloads commit only after every page and support removal',async(
   const store=new Map(),cacheStore=new Map();let fail=false;
   const localStorage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)};
   const caches={open:async name=>{if(!cacheStore.has(name))cacheStore.set(name,new Map());const data=cacheStore.get(name);return{put:async(k,v)=>data.set(k,v),match:async k=>data.get(k)};},delete:async name=>cacheStore.delete(name)};
-  const ctx=vm.createContext({window:{caches,isSecureContext:true},localStorage,caches,AbortSignal,URL,fetch:async url=>({ok:!(fail&&url.endsWith('2')),headers:{get:()=> 'image/png'},blob:async()=>new Blob(['image'])})});
+  const ctx=vm.createContext({window:{caches,isSecureContext:true},localStorage,caches,AbortSignal,AbortController,setTimeout,clearTimeout,URL,fetch:async url=>({ok:!(fail&&url.endsWith('2')),headers:{get:()=> 'image/png'},blob:async()=>new Blob(['image'])})});
   vm.runInContext(fs.readFileSync(path.join(root,'offline.js'),'utf8')+';this.offline=AilisOffline',ctx);
   const manga={id:'pl:test'},chapter={src:'pl',rawId:'chapter1'};
-  fail=true;await assert.rejects(ctx.offline.save(manga,chapter,[],['https://test/1','https://test/2'],()=>{}));assert.equal(ctx.offline.list().length,0);assert.equal(cacheStore.size,0);
+  fail=true;await assert.rejects(ctx.offline.save(manga,chapter,[],['https://test/1','https://test/2'],()=>{}));assert.equal(ctx.offline.list().length,0);assert.equal(cacheStore.size,1);assert.equal(ctx.offline.queue()[0].done,1);
   fail=false;await ctx.offline.save(manga,chapter,[],['https://test/1','https://test/2'],()=>{});assert.equal(ctx.offline.list().length,1);
   await ctx.offline.remove(ctx.offline.list()[0].id);assert.equal(ctx.offline.list().length,0);assert.equal(cacheStore.size,0);
 });
