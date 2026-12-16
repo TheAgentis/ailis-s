@@ -1,5 +1,5 @@
 const AilisSync=(()=>{
-  const fields={inkflow_saved:'saved',inkflow_history:'history',inkflow_pos:'position',inkflow_links:'links',ailis_reading_status:'status',ailis_release_preferences:'release',ailis_collections:'collections'};
+  const fields={inkflow_saved:'saved',inkflow_history:'history',inkflow_pos:'position',inkflow_links:'links',ailis_reading_status:'status',ailis_release_preferences:'release',ailis_collections:'collections',ailis_completion:'completion'};
   const stateKey='ailis_sync_records',configKey='ailis_sync_config';
   let client=null,user=null,busy=false,timer=null,automatic=false,epoch=0;
   const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||JSON.stringify(fallback));}catch{return fallback;}};
@@ -25,6 +25,7 @@ const AilisSync=(()=>{
       return copy;
     }
     if(type==='position')return Number.isFinite(value)&&value>=0?Math.floor(value):null;
+    if(type==='completion')return value&&typeof value.completed==='boolean'&&Number.isFinite(value.at)?{completed:value.completed,at:value.at}:null;
     if(type==='status')return ['planned','reading','completed'].includes(value)?value:null;
     if(type==='links')return Array.isArray(value)?value.filter(validId):null;
     if(type==='collections')return Array.isArray(value)?value.filter(v=>typeof v==='string').map(v=>v.slice(0,40)).slice(0,10):null;
